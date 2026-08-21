@@ -25,6 +25,9 @@ import type {
 const selectedSession = { current: 's-test' as SessionId | undefined }
 const selectedSessionBlank = { current: false }
 const baselinesReady = { current: true }
+const sessionsPhase = { current: 'ready' as SessionListState['phase'] }
+// Registered alternative surfaces for the useSurfaces stub.
+const surfaceTabs = { current: [] as { id: string; label: string }[] }
 
 // Render-prop contract stub fed through the standard seat prop (the renderer
 // injects the real one in production): session mode runs children(id), empty
@@ -55,13 +58,14 @@ function hookOf<T>(inst: { subscribe: (fn: () => void) => () => void; getSnapsho
 function mountFrame() {
   window.innerWidth = frameWidth // first-render viewport source before the observer fires
   const instance = createLayoutStore().create()
-  const slotCalls: { key: string; props: unknown }[] = []
-  const renderSlot = ((key: string, owner: object) => {
-    slotCalls.push({ key, props: owner })
+  const slotCalls: { key: string; props: unknown; opts?: unknown }[] = []
+  const renderSlot = ((key: string, owner: object, opts?: object) => {
+    slotCalls.push({ key, props: owner, opts })
     if (key === 'sidebar') return <div data-testid="sidebar-content" />
     if (key === 'conversation') return <div data-testid="center-content" />
     if (key === 'details') return <div data-testid="details-content" />
     if (key === 'conversation.empty') return <div data-testid="empty-content" />
+    if (key === 'shell.surface') return <div data-testid="surface-content" />
     return <div data-testid="other-content" />
   }) as AppFrameProps['renderSlot']
   const useSessions = ((sel: (s: SessionListState) => unknown) => {
@@ -72,10 +76,11 @@ function mountFrame() {
         ? {}
         : { [current]: { id: current, displayTitle: 'Test', running: false, blank: selectedSessionBlank.current, updatedAt: 1 } },
       current,
-      phase: 'ready',
+      phase: sessionsPhase.current,
     } as SessionListState
     return sel(sessionState)
   }) as never
+  const useSurfaces = (<S,>(sel: (s: readonly { id: string; label: string }[]) => S): S => sel(surfaceTabs.current)) as AppFrameProps['useSurfaces']
   const workspaceState: WorkspaceListState = {
     items: [], archivedSessionIds: [], state: 'idle', phase: 'ready', error: null,
     baselinesReady: baselinesReady.current, recentWorkspaceId: undefined,
@@ -86,6 +91,7 @@ function mountFrame() {
       actions={instance.actions}
       renderSlot={renderSlot}
       useSessions={useSessions}
+      useSurfaces={useSurfaces}
       useWorkspaces={((sel: (s: WorkspaceListState) => unknown) => sel(workspaceState)) as never}
       SessionProvider={SessionProviderStub}
     />
@@ -115,6 +121,8 @@ beforeEach(() => {
   selectedSession.current = 's-test' as SessionId
   selectedSessionBlank.current = false
   baselinesReady.current = true
+  sessionsPhase.current = 'ready'
+  surfaceTabs.current = []
   vi.useFakeTimers()
   vi.stubGlobal('ResizeObserver', ResizeObserverStub)
   vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => setTimeout(() => { cb(0) }, 16) as unknown as number)
@@ -281,6 +289,86 @@ describe('AppFrame', () => {
     expect(frame.querySelectorAll('[class*="handle"]')).toHaveLength(1)
     act(() => { instance.actions.toggleSidebar() })
     expect(frame.querySelectorAll('[class*="handle"]')).toHaveLength(0)
+  })
+})
+
+describe('AppFrame — main surfaces', () => {
+  it('renders no switcher and never dispatches shell.surface while no alternative surface exists', () => {
+    const { frame, slotCalls } = mountFrame()
+    expect(frame.querySelector('nav')).toBeNull()
+    expect(slotCalls.map(c => c.key)).not.toContain('shell.surface')
+  })
+
+  it('lists the built-in conversation tab first, then registered surfaces', () => {
+    surfaceTabs.current = [{ id: 'radar', label: '看盘' }]
+    const { frame } = mountFrame()
+    const tabs = [...frame.querySelectorAll('nav button')].map(b => b.textContent)
+    expect(tabs).toEqual(['会话', '看盘'])
+  })
+
+  it('switching surfaces swaps the center occupant and keeps the conversation mounted', () => {
+    surfaceTabs.current = [{ id: 'radar', label: '看盘' }]
+    const { frame, instance, slotCalls, getByTestId } = mountFrame()
+    const radarTab = [...frame.querySelectorAll('nav button')].find(b => b.textContent === '看盘')!
+    act(() => { radarTab.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    expect(instance.getSnapshot()).toMatchObject({ surface: 'radar', surfaceTouched: true })
+    // The active surface dispatches through `only` with the store id…
+    const surfaceCall = slotCalls.filter(c => c.key === 'shell.surface').at(-1)!
+    expect(surfaceCall.opts).toEqual({ only: 'radar' })
+    expect(getByTestId('surface-content')).toBeTruthy()
+    // …and the conversation stays mounted, hidden by its host.
+    const conversationHost = getByTestId('center-content').parentElement!
+    expect(conversationHost.hasAttribute('data-inactive')).toBe(true)
+    // The conversation tab returns to the built-in surface.
+    const convTab = [...frame.querySelectorAll('nav button')].find(b => b.textContent === '会话')!
+    act(() => { convTab.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    expect(instance.getSnapshot().surface).toBe('conversation')
+    expect(conversationHost.hasAttribute('data-inactive')).toBe(false)
+  })
+
+  it('forces the details track to zero under an alternative surface and restores the preference on return', () => {
+    surfaceTabs.current = [{ id: 'radar', label: '看盘' }]
+    const { frame, instance } = mountFrame()
+    act(() => { instance.actions.openDetails() })
+    expect(tracks(frame)).toEqual([280, 360])
+    act(() => { instance.actions.chooseSurface('radar') })
+    expect(tracks(frame)).toEqual([280, 0])
+    act(() => { instance.actions.chooseSurface('conversation') })
+    expect(tracks(frame)).toEqual([280, 360])
+  })
+
+  it('falls back to the conversation while the stored surface id has no live entry', () => {
+    surfaceTabs.current = [{ id: 'radar', label: '看盘' }]
+    const { frame, instance, slotCalls, rerenderFrame } = mountFrame()
+    act(() => { instance.actions.chooseSurface('ghost') })
+    expect(slotCalls.map(c => c.key)).not.toContain('shell.surface')
+    const convTab = [...frame.querySelectorAll('nav button')].find(b => b.textContent === '会话')!
+    expect(convTab.hasAttribute('data-active')).toBe(true)
+    // The id re-appearing (plugin re-register) restores the choice.
+    surfaceTabs.current = [{ id: 'radar', label: '看盘' }, { id: 'ghost', label: '幽灵' }]
+    act(() => { rerenderFrame() })
+    expect(slotCalls.filter(c => c.key === 'shell.surface').at(-1)!.opts).toEqual({ only: 'ghost' })
+  })
+
+  it('a ready→ready session change navigates back to the conversation surface', () => {
+    surfaceTabs.current = [{ id: 'radar', label: '看盘' }]
+    const { instance, rerenderFrame } = mountFrame()
+    act(() => { instance.actions.claimSurface('radar') })
+    selectedSession.current = 's-next' as SessionId
+    act(() => { rerenderFrame() })
+    expect(instance.getSnapshot()).toMatchObject({ surface: 'conversation', surfaceTouched: true })
+  })
+
+  it('the boot restore (pending→ready) does not cancel a composed boot-default claim', () => {
+    surfaceTabs.current = [{ id: 'radar', label: '看盘' }]
+    sessionsPhase.current = 'pending'
+    selectedSession.current = undefined
+    const { instance, rerenderFrame } = mountFrame()
+    act(() => { instance.actions.claimSurface('radar') })
+    sessionsPhase.current = 'ready'
+    selectedSession.current = 's-restored' as SessionId
+    act(() => { rerenderFrame() })
+    expect(instance.getSnapshot()).toMatchObject({ surface: 'radar', surfaceTouched: false })
   })
 })
 

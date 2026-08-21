@@ -25,8 +25,57 @@
 .sidebarCol {
   min-width: 0;
   overflow: hidden;
+  display: flex;
+  flex-direction: column;
   background: var(--dsw-specific-sidebar-fill);
   border-right: 1px solid var(--dsw-alias-border-l1);
+}
+
+/* The sidebar occupant fills the column below the (optional) surface switcher. */
+.sidebarSlot {
+  flex: 1;
+  min-height: 0;
+}
+
+/* Surface switcher: frame chrome pinned above the sidebar occupant. */
+.surfaceNav {
+  flex: none;
+  display: flex;
+  gap: 4px;
+  padding: 8px 8px 0;
+}
+
+.surfaceNav[data-collapsed] {
+  flex-direction: column;
+  padding: 8px 6px 0;
+}
+
+.surfaceTab {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dsw-alias-text-secondary);
+  font-size: 12px;
+  line-height: 16px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  transition: background var(--ds-transition-duration-slow) var(--ds-ease-in-out);
+}
+
+.surfaceTab:hover {
+  background: var(--dsw-alias-button-floating-hover);
+  color: var(--dsw-alias-text-primary);
+}
+
+.surfaceTab[data-active] {
+  background: var(--dsw-alias-button-floating-fill);
+  border-color: var(--dsw-alias-border-l2);
+  color: var(--dsw-alias-text-primary);
 }
 
 .centerCol {
@@ -34,6 +83,20 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
+}
+
+/* Both center hosts fill the column; the conversation host stays mounted
+   (hidden) while an alternative surface is active, preserving its state. */
+.conversationHost,
+.surfaceHost {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.conversationHost[data-inactive] {
+  display: none;
 }
 
 .detailsCol {
