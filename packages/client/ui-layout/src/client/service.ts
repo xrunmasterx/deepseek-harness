@@ -27,21 +27,43 @@ export interface ILayout {
   openDetails(): void
   /** Close the details panel. */
   closeDetails(): void
+  /**
+   * Switch the active main surface — an explicit navigation, so later
+   * boot-default claims stay inert. Callers pass CONVERSATION_SURFACE or a
+   * registered 'shell.surface' entry id; an unregistered id renders as the
+   * conversation fallback until its entry appears.
+   * @param id - target surface id.
+   */
+  openSurface(id: string): void
+  /**
+   * Claim the boot-default surface for this composition. Adopted only while
+   * the user has not navigated; safe to call from a plugin's apply before the
+   * root entry mounts (the claim is buffered and lands on mount). With
+   * multiple claimants the latest claim wins.
+   * @param id - surface id to land on at boot.
+   */
+  claimDefaultSurface(id: string): void
 }
 
 /** Cross-plugin panel-action face (ctx.layout). */
 export class LayoutController implements ILayout {
   #panels: PanelActions | undefined
+  #pendingClaim: string | undefined
 
   /**
    * Adopt the root entry's bound store actions. Called from the root
    * registration's inject hook (a sanctioned assembly side effect), so the
    * face is live from the entry's first render; on entry re-register the
-   * fresh actions overwrite the stale set.
+   * fresh actions overwrite the stale set. A surface claim buffered before
+   * this point lands here.
    * @param actions - bound actions of the entry's layout store instance.
    */
   attachPanels(actions: PanelActions): void {
     this.#panels = actions
+    if (this.#pendingClaim !== undefined) {
+      actions.claimSurface(this.#pendingClaim)
+      this.#pendingClaim = undefined
+    }
   }
 
   /** Toggle the sidebar panel (closed ⟷ contract default width). */
@@ -57,6 +79,28 @@ export class LayoutController implements ILayout {
   /** Close the details panel. */
   closeDetails(): void {
     this.#require().closeDetails()
+  }
+
+  /**
+   * Switch the active main surface (explicit navigation; see {@link ILayout}).
+   * @param id - target surface id.
+   */
+  openSurface(id: string): void {
+    this.#require().chooseSurface(id)
+  }
+
+  /**
+   * Claim the boot-default surface (see {@link ILayout}). Unlike the gesture
+   * methods this may run from another plugin's apply before the root entry
+   * mounts, so an early claim is buffered for attachPanels.
+   * @param id - surface id to land on at boot.
+   */
+  claimDefaultSurface(id: string): void {
+    if (this.#panels === undefined) {
+      this.#pendingClaim = id
+      return
+    }
+    this.#panels.claimSurface(id)
   }
 
   #require(): PanelActions {

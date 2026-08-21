@@ -101,6 +101,16 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Close the details panel.',
         parameters: [],
       },
+      {
+        signature: 'openSurface(id: string): void',
+        description: 'Switch the active main surface — an explicit navigation, so later boot-default claims stay inert. Callers pass CONVERSATION_SURFACE or a registered \'shell.surface\' entry id; an unregistered id renders as the conversation fallback until its entry appears.',
+        parameters: [{ name: 'id', description: 'target surface id.' }],
+      },
+      {
+        signature: 'claimDefaultSurface(id: string): void',
+        description: 'Claim the boot-default surface for this composition. Adopted only while the user has not navigated; safe to call from a plugin\'s apply before the root entry mounts (the claim is buffered and lands on mount). With multiple claimants the latest claim wins.',
+        parameters: [{ name: 'id', description: 'surface id to land on at boot.' }],
+      },
     ],
   },
   {

@@ -13,15 +13,20 @@ import type { PanelActions } from './service.ts'
 import { AppFrame } from './AppFrame.tsx'
 import { createLayoutStore } from './stores.ts'
 import { LayoutController } from './service.ts'
+import { createSurfaceLedger } from './surfaces.ts'
 import { ThemePresenter } from './theme-presenter.ts'
 
 // Contract exports only (export-convergence rule: cross-package consumers
 // keep a symbol exported; test-only/package-internal symbols live off /src).
 // ILayout: the ctx.layout face consumers and test fakes type against.
-// OwnerShare contracts below are the render-side halves registrants compose
-// against; the frame components and the store factory are package-internal.
+// CONVERSATION_SURFACE/SurfaceTab: the main-surface vocabulary registrants
+// and ctx.layout callers share. OwnerShare contracts below are the
+// render-side halves registrants compose against; the frame components and
+// the store factory are package-internal.
 export { LayoutController } from './service.ts'
 export type { ILayout } from './service.ts'
+export { CONVERSATION_SURFACE } from './surfaces.ts'
+export type { SurfaceTab } from './surfaces.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -81,6 +86,20 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
      * `id` is added beside the shipped entries instead of replacing them.
      */
     'shell.overlay': { kind: 'list'; scope: 'root' }
+    /**
+     * Alternative main surfaces for the center column: each entry is a whole
+     * full-height view that replaces the conversation while active. The
+     * built-in conversation is not an entry here — it stays the 'conversation'
+     * slot and appears as the first switcher tab; AppFrame renders exactly one
+     * active surface (`only` = the layout store's surface id) and keeps the
+     * conversation mounted but hidden underneath, so composer drafts survive
+     * a surface switch. Entries register with a required list `id` (the
+     * switcher/`ctx.layout` surface id) and a `label` for the switcher tab;
+     * a composition's landing surface is claimed through
+     * `ctx.layout.claimDefaultSurface`, never assumed. With no entries the
+     * switcher disappears and the frame behaves exactly as before this slot.
+     */
+    'shell.surface': { kind: 'list'; scope: 'root' }
   }
 }
 
@@ -115,6 +134,13 @@ export const inject = ['slots', 'theme']
  */
 export function apply(ctx: ClientContext): void {
   const layout = new LayoutController()
+  // Surface tabs for the frame's switcher: an observable projection of the
+  // 'shell.surface' registry, delivered through the inject hooks compartment.
+  const surfaces = createSurfaceLedger({
+    entries: () => ctx.slots.entries('shell.surface'),
+    subscribe: fn => ctx.slots.subscribe('shell.surface', fn),
+    version: () => ctx.slots.getVersion('shell.surface'),
+  })
   ctx.effect(() => {
     const disposeService = ctx.reflect.provide('layout', layout)
     const disposeRegistration = ctx.slots.register({
@@ -124,15 +150,16 @@ export function apply(ctx: ClientContext): void {
         'conversation': { kind: 'single', scope: 'session-maybe' },
         'details': { kind: 'single', scope: 'session' },
         'shell.overlay': { kind: 'list', scope: 'root' },
+        'shell.surface': { kind: 'list', scope: 'root' },
       },
       // Exclusive store: the factory itself — the framework instantiates per
       // entry and delivers useStore/actions to AppFrame as standard props.
       store: createLayoutStore,
-      // The hook's only side effect connects the root store to ctx.layout;
+      // The hook's side effect connects the root store to ctx.layout;
       // conversation business actions belong to their registrants.
       inject: (actions: PanelActions) => {
         layout.attachPanels(actions)
-        return {}
+        return { hooks: { surfaces } }
       },
     }, AppFrame)
     return () => {

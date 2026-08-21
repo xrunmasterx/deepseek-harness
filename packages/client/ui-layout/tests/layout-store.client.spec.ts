@@ -17,9 +17,9 @@ const PERSIST_KEY = 'dsh.layout.panels'
 beforeEach(() => { localStorage.clear() })
 
 describe('createLayoutStore', () => {
-  it('initializes the sidebar at its default width, details closed, wide viewport assumed', () => {
+  it('initializes the sidebar at its default width, details closed, wide viewport assumed, conversation surface unclaimed', () => {
     const { store } = createLayoutStore().create()
-    expect(store.getSnapshot()).toEqual({ sidebar: SIDEBAR_DEFAULT, details: 0, narrow: false, narrowExpanded: false })
+    expect(store.getSnapshot()).toEqual({ sidebar: SIDEBAR_DEFAULT, details: 0, narrow: false, narrowExpanded: false, surface: 'conversation', surfaceTouched: false })
   })
 
   it('each create() is an independent instance (factory is not a singleton)', () => {
@@ -55,7 +55,7 @@ describe('createLayoutStore', () => {
     actions.setSidebar(400)
     actions.setNarrow(true)
     actions.toggleSidebar()
-    expect(store.getSnapshot()).toEqual({ sidebar: 400, details: 0, narrow: true, narrowExpanded: true })
+    expect(store.getSnapshot()).toEqual({ sidebar: 400, details: 0, narrow: true, narrowExpanded: true, surface: 'conversation', surfaceTouched: false })
     actions.toggleSidebar()
     expect(store.getSnapshot().narrowExpanded).toBe(false)
     expect(store.getSnapshot().sidebar).toBe(400)
@@ -98,6 +98,25 @@ describe('createLayoutStore', () => {
       details: 0,
       narrow: false,
       narrowExpanded: false,
+      surface: 'conversation',
+      surfaceTouched: false,
     })
+  })
+
+  it('chooseSurface navigates and marks the choice touched', () => {
+    const { store, actions } = createLayoutStore().create()
+    actions.chooseSurface('radar')
+    expect(store.getSnapshot()).toMatchObject({ surface: 'radar', surfaceTouched: true })
+    actions.chooseSurface('conversation')
+    expect(store.getSnapshot()).toMatchObject({ surface: 'conversation', surfaceTouched: true })
+  })
+
+  it('claimSurface adopts the boot default only while untouched', () => {
+    const { store, actions } = createLayoutStore().create()
+    actions.claimSurface('radar')
+    expect(store.getSnapshot()).toMatchObject({ surface: 'radar', surfaceTouched: false })
+    actions.chooseSurface('conversation')
+    actions.claimSurface('radar')
+    expect(store.getSnapshot()).toMatchObject({ surface: 'conversation', surfaceTouched: true })
   })
 })

@@ -16,6 +16,8 @@ function fakePanels(): PanelActions {
     setNarrow: vi.fn(),
     openDetails: vi.fn(),
     closeDetails: vi.fn(),
+    chooseSurface: vi.fn(),
+    claimSurface: vi.fn(),
   }
 }
 
@@ -54,5 +56,36 @@ describe('LayoutController', () => {
 
     expect(stale.toggleSidebar).not.toHaveBeenCalled()
     expect(fresh.toggleSidebar).toHaveBeenCalledTimes(1)
+  })
+
+  it('openSurface forwards as an explicit navigation and fails loud unwired', () => {
+    const service = new LayoutController()
+    expect(() => { service.openSurface('radar') }).toThrow(/panel actions not wired/)
+    const panels = fakePanels()
+    service.attachPanels(panels)
+    service.openSurface('radar')
+    expect(panels.chooseSurface).toHaveBeenCalledExactlyOnceWith('radar')
+    expect(panels.claimSurface).not.toHaveBeenCalled()
+  })
+
+  it('claimDefaultSurface forwards directly once wired', () => {
+    const service = new LayoutController()
+    const panels = fakePanels()
+    service.attachPanels(panels)
+    service.claimDefaultSurface('radar')
+    expect(panels.claimSurface).toHaveBeenCalledExactlyOnceWith('radar')
+  })
+
+  it('an early claim is buffered (latest wins) and lands on attach, once', () => {
+    const service = new LayoutController()
+    service.claimDefaultSurface('first')
+    service.claimDefaultSurface('radar')
+    const panels = fakePanels()
+    service.attachPanels(panels)
+    expect(panels.claimSurface).toHaveBeenCalledExactlyOnceWith('radar')
+    // The buffer drains: a re-attach must not replay the claim.
+    const fresh = fakePanels()
+    service.attachPanels(fresh)
+    expect(fresh.claimSurface).not.toHaveBeenCalled()
   })
 })

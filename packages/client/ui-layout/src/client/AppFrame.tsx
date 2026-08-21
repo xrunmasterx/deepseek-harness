@@ -2,26 +2,31 @@
  * Three-column shell frame, registered into the built-in 'root' slot (the web
  * shell renders only 'root'). Owns the grid tracks (sidebar | center |
  * details), the drag handles (pointer capture + rAF throttle), the concession
- * chain (columns.ts), and the child-slot render decisions: the sidebar slot
- * renders HERE with live parameters from the concession solve, and the
- * session-aware occupants render in fixed column positions; strict entries
- * gate themselves on current-session availability while session-maybe
- * entries retain identity. Pure component: everything arrives
- * through the three framework shares — zero cordis or framework imports,
+ * chain (columns.ts), the main-surface decision (which 'shell.surface' entry
+ * — or the built-in conversation — occupies the center, plus the switcher
+ * chrome above the sidebar occupant), and the child-slot render decisions:
+ * the sidebar slot renders HERE with live parameters from the concession
+ * solve, and the session-aware occupants render in fixed column positions;
+ * strict entries gate themselves on current-session availability while
+ * session-maybe entries retain identity. Pure component: everything arrives
+ * through the framework shares — zero cordis or framework imports,
  * zero self-made hooks.
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import type { PropsRenderSlots, PropsRuntime, PropsStore } from '@deepseek-ai/dsh-client-ui-slots'
+import type { InjectFace, PropsRenderSlots, PropsRuntime, PropsStore } from '@deepseek-ai/dsh-client-ui-slots'
 import { computeColumns, SIDEBAR_AUTO_COLLAPSE, SIDEBAR_DEFAULT } from './columns.ts'
 import type { createLayoutStore } from './stores.ts'
+import { CONVERSATION_SURFACE } from './surfaces.ts'
+import type { LayoutInjected } from './surfaces.ts'
 import css from './AppFrame.module.css'
 
-/** Full composed props: runtime share + child-slot render share + store share. */
+/** Full composed props: runtime + child-slot render + store + inject shares. */
 export type AppFrameProps =
   & PropsRuntime<'root'>
-  & PropsRenderSlots<'sidebar' | 'conversation' | 'details' | 'shell.overlay'>
+  & PropsRenderSlots<'sidebar' | 'conversation' | 'details' | 'shell.overlay' | 'shell.surface'>
   & PropsStore<ReturnType<typeof createLayoutStore>>
+  & InjectFace<LayoutInjected>
 
 /** Center column grid item (session-body building block). */
 function CenterColumn(props: { children?: ReactNode }) {
@@ -87,6 +92,7 @@ function DragHandle(props: { side: 'sidebar' | 'details'; left: number; onStart:
 export function AppFrame({
   useStore,
   useSessions,
+  useSurfaces,
   actions,
   renderSlot,
 }: AppFrameProps) {
@@ -97,6 +103,29 @@ export function AppFrame({
   })
   const frameRef = useRef<HTMLDivElement | null>(null)
   const [viewport, setViewport] = useState(() => window.innerWidth)
+
+  // Active surface with a live fallback: a stored id whose entry is gone
+  // (surface plugin unloaded while active) renders the conversation instead
+  // of an empty center — the store keeps the id, so a re-register restores it.
+  const surfaces = useSurfaces(s => s)
+  const surface = panels.surface === CONVERSATION_SURFACE || surfaces.some(tab => tab.id === panels.surface)
+    ? panels.surface
+    : CONVERSATION_SURFACE
+  const conversationActive = surface === CONVERSATION_SURFACE
+
+  // Session navigation implies the conversation surface. Only ready→ready
+  // current changes count as navigation: the boot restore crosses
+  // pending→ready and must not cancel a composed boot-default claim.
+  const currentSession = useSessions(s => s.current)
+  const sessionsPhase = useSessions(s => s.phase)
+  const lastNavigation = useRef({ phase: sessionsPhase, current: currentSession })
+  useEffect(() => {
+    const previous = lastNavigation.current
+    lastNavigation.current = { phase: sessionsPhase, current: currentSession }
+    if (previous.phase === 'ready' && sessionsPhase === 'ready' && previous.current !== currentSession) {
+      actions.chooseSurface(CONVERSATION_SURFACE)
+    }
+  }, [actions, sessionsPhase, currentSession])
 
   const lastSession = useRef(detailsSession)
   useLayoutEffect(() => {
@@ -139,7 +168,9 @@ export function AppFrame({
   const sidebarPreference = sidebarCollapsed
     ? 0
     : panels.sidebar === 0 ? SIDEBAR_DEFAULT : panels.sidebar
-  const cols = computeColumns(viewport, sidebarPreference, detailsSession === undefined ? 0 : panels.details)
+  // The details column belongs to the conversation surface: any other active
+  // surface renders it at zero width (subtree stays mounted, like a close).
+  const cols = computeColumns(viewport, sidebarPreference, detailsSession === undefined || !conversationActive ? 0 : panels.details)
   const colsRef = useRef(cols)
   colsRef.current = cols
 
@@ -171,23 +202,56 @@ export function AppFrame({
       data-dragging={dragging || undefined}
     >
       <div className={css.sidebarCol}>
+        {/* Surface switcher: frame chrome above the sidebar occupant. Absent
+            entirely while no alternative surface is registered, so the
+            conversation-only composition keeps today's exact frame. */}
+        {surfaces.length > 0 && (
+          <nav className={css.surfaceNav} data-collapsed={sidebarCollapsed || undefined} aria-label="主表面切换">
+            {[{ id: CONVERSATION_SURFACE, label: '会话' }, ...surfaces].map(tab => (
+              <button
+                key={tab.id}
+                type="button"
+                className={css.surfaceTab}
+                data-active={tab.id === surface || undefined}
+                title={tab.label}
+                onClick={() => { actions.chooseSurface(tab.id) }}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </nav>
+        )}
         {/* Render-site slot call with live concession output: a closed
             sidebar keeps the mounted slot at the compact-rail width, and the
             component sees its rendered state as owner params decided here
             (collapsed follows the resolved rail, so a derived auto-collapse
             renders the rail UI too). */}
-        {renderSlot('sidebar', {
-          collapsed: sidebarCollapsed,
-          width: cols.sidebar,
-        })}
+        <div className={css.sidebarSlot}>
+          {renderSlot('sidebar', {
+            collapsed: sidebarCollapsed,
+            width: cols.sidebar,
+          })}
+        </div>
       </div>
       <>
         {/* Both column occupants stay at fixed tree positions from first
             paint — no loading gate: a bare status line reads worse than
             the shell's own pending rendering. The conversation
             is session-maybe; the strict details entry naturally renders
-            empty while no session is current. */}
-        <CenterColumn>{renderSlot('conversation', {})}</CenterColumn>
+            empty while no session is current. The conversation stays mounted
+            (hidden) under an active alternative surface — composer drafts and
+            scroll state survive a switch — while alternative surfaces mount
+            only while active (their business state lives in plugin stores). */}
+        <CenterColumn>
+          <div className={css.conversationHost} data-inactive={!conversationActive || undefined}>
+            {renderSlot('conversation', {})}
+          </div>
+          {!conversationActive && (
+            <div className={css.surfaceHost}>
+              {renderSlot('shell.surface', {}, { only: surface })}
+            </div>
+          )}
+        </CenterColumn>
         <DetailsColumn>{renderSlot('details', {})}</DetailsColumn>
       </>
       <div className={css.overlayLayer} data-shell-overlay>
